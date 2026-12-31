@@ -1,0 +1,12 @@
+{
+  "name": "tic-tac-toe-bd",
+  "version": "1.0.0",
+  "description": "Tic Tac Toe Game for Android APK and Windows PC EXE",
+  "author": "@__its_talha__ (https://t.me/Blast_of_Boom)",
+  "license": "MIT",
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/cli": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  }
+}

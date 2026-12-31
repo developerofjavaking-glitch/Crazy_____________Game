@@ -1,0 +1,11 @@
+node_modules/
+android/
+dist/
+release_assets/
+electron/node_modules/
+electron/dist/
+electron/icon.ico
+*.apk
+*.exe
+*.rar
+.DS_Store

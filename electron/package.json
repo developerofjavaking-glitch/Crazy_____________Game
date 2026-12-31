@@ -1,0 +1,33 @@
+{
+  "name": "tic-tac-toe-pc",
+  "version": "1.0.0",
+  "description": "Tic Tac Toe PC Edition",
+  "author": "@__its_talha__ (https://t.me/Blast_of_Boom)",
+  "main": "main.js",
+  "scripts": {
+    "build": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^31.7.0",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.hdtttttik.play.bd",
+    "productName": "Tic Tac Toe",
+    "files": [
+      "main.js",
+      "icon.ico",
+      "../www/**/*"
+    ],
+    "win": {
+      "icon": "icon.ico",
+      "target": [
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "TicTacToe-v${version}.exe"
+    }
+  }
+}

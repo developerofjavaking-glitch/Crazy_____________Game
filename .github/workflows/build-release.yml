@@ -1,0 +1,316 @@
+name: Build & Release Tic Tac Toe (APK + EXE + RAR)
+
+# Developer Contact:
+# Instagram: @__its_talha__ (https://instagram.com/__its_talha__)
+# Telegram:  https://t.me/Blast_of_Boom
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g., 1.0.0)"
+        required: false
+        default: ""
+      release_note:
+        description: "Custom release note (optional)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  APP_NAME: "Tic Tac Toe"
+  PACKAGE_NAME: "com.hdtttttik.play.bd"
+  DEV_INSTAGRAM: "@__its_talha__"
+  DEV_TELEGRAM: "https://t.me/Blast_of_Boom"
+
+jobs:
+  prepare:
+    name: Resolve Release Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute version and tag via bash
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ github.event.inputs.version }}" ]]; then
+            VERSION="${{ github.event.inputs.version }}"
+            VERSION="${VERSION#v}"
+          elif [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION="$(node -p "require('./package.json').version")"
+          fi
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Resolved Version: ${VERSION} | Tag: ${TAG}"
+
+  build-android:
+    name: Build Android APK
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Pillow for icon generation
+        shell: bash
+        run: pip3 install --quiet pillow
+
+      - name: Build Android APK with bash script
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          echo "==> Installing Capacitor dependencies..."
+          npm install --no-audit --no-fund
+
+          if [ ! -d "android" ]; then
+            echo "==> Adding Android platform (${PACKAGE_NAME})..."
+            npx cap add android
+          fi
+
+          echo "==> Syncing web assets to Android..."
+          npx cap sync android
+
+          echo "==> Generating classic Tic Tac Toe launcher icons..."
+          python3 - << 'PYEOF'
+          import os
+          from PIL import Image
+
+          logo_path = "assets/logo.png"
+          res_dir = "android/app/src/main/res"
+          sizes = {
+              "mipmap-mdpi": 48,
+              "mipmap-hdpi": 72,
+              "mipmap-xhdpi": 96,
+              "mipmap-xxhdpi": 144,
+              "mipmap-xxxhdpi": 192,
+          }
+          fg_sizes = {
+              "mipmap-mdpi": 108,
+              "mipmap-hdpi": 162,
+              "mipmap-xhdpi": 216,
+              "mipmap-xxhdpi": 324,
+              "mipmap-xxxhdpi": 432,
+          }
+          src = Image.open(logo_path).convert("RGBA")
+          for folder, sz in sizes.items():
+              target = os.path.join(res_dir, folder)
+              os.makedirs(target, exist_ok=True)
+              resized = src.resize((sz, sz), Image.Resampling.LANCZOS)
+              resized.save(os.path.join(target, "ic_launcher.png"), "PNG")
+              resized.save(os.path.join(target, "ic_launcher_round.png"), "PNG")
+          for folder, sz in fg_sizes.items():
+              target = os.path.join(res_dir, folder)
+              os.makedirs(target, exist_ok=True)
+              canvas = Image.new("RGBA", (sz, sz), (18, 24, 52, 255))
+              inner = int(sz * 0.72)
+              logo_inner = src.resize((inner, inner), Image.Resampling.LANCZOS)
+              offset = (sz - inner) // 2
+              canvas.paste(logo_inner, (offset, offset), logo_inner)
+              canvas.save(os.path.join(target, "ic_launcher_foreground.png"), "PNG")
+          print("All Android launcher icons generated successfully.")
+          PYEOF
+
+          mkdir -p dist
+          cd android
+          chmod +x gradlew
+
+          if [[ -n "${KEYSTORE_BASE64}" && -n "${KEYSTORE_PASSWORD}" && -n "${KEY_ALIAS}" && -n "${KEY_PASSWORD}" ]]; then
+            echo "==> Building SIGNED Release APK..."
+            echo "${KEYSTORE_BASE64}" | base64 -d > app/release.jks
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$(pwd)/app/release.jks" \
+              -Pandroid.injected.signing.store.password="${KEYSTORE_PASSWORD}" \
+              -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
+              -Pandroid.injected.signing.key.password="${KEY_PASSWORD}"
+            cp app/build/outputs/apk/release/app-release.apk "../dist/TicTacToe-v${VERSION}.apk"
+          else
+            echo "==> No signing secrets found. Building installable Debug APK..."
+            ./gradlew assembleDebug
+            cp app/build/outputs/apk/debug/app-debug.apk "../dist/TicTacToe-v${VERSION}.apk"
+          fi
+
+          ls -lh "../dist/TicTacToe-v${VERSION}.apk"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/TicTacToe-v${{ needs.prepare.outputs.version }}.apk
+
+  build-windows:
+    name: Build Windows PC EXE
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Setup Python for ICO icon conversion
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Build Windows portable EXE with bash script
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          echo "==> Converting classic logo PNG to Windows ICO..."
+          pip install --quiet pillow
+          python - << 'PYEOF'
+          from PIL import Image
+          img = Image.open("assets/logo.png").convert("RGBA")
+          img.save(
+              "electron/icon.ico",
+              format="ICO",
+              sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)]
+          )
+          print("Windows icon.ico created.")
+          PYEOF
+
+          echo "==> Installing Electron & building portable EXE..."
+          cd electron
+          npm pkg set version="${VERSION}"
+          npm install --no-audit --no-fund
+          npx electron-builder --win portable
+
+          mkdir -p ../dist
+          cp "dist/TicTacToe-v${VERSION}.exe" "../dist/TicTacToe-v${VERSION}.exe"
+          ls -lh "../dist/TicTacToe-v${VERSION}.exe"
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-exe
+          path: dist/TicTacToe-v${{ needs.prepare.outputs.version }}.exe
+
+  create-release:
+    name: Package RAR & Publish GitHub Release
+    needs: [prepare, build-android, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: android-apk
+          path: release_assets
+
+      - name: Download Windows EXE
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-exe
+          path: release_assets
+
+      - name: Create RAR bundle & publish GitHub Release via bash
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          CUSTOM_NOTE: ${{ github.event.inputs.release_note }}
+        run: |
+          set -euo pipefail
+          APK_FILE="release_assets/TicTacToe-v${VERSION}.apk"
+          EXE_FILE="release_assets/TicTacToe-v${VERSION}.exe"
+          RAR_FILE="release_assets/TicTacToe-v${VERSION}.rar"
+
+          echo "==> Staging bundle files..."
+          mkdir -p bundle_tmp
+          cp "${APK_FILE}" bundle_tmp/
+          cp "${EXE_FILE}" bundle_tmp/
+          cp assets/logo.png bundle_tmp/logo.png
+          cp README.md bundle_tmp/README.md
+
+          echo "==> Installing RAR tool and creating RAR archive..."
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rar
+          (cd bundle_tmp && rar a -r "../${RAR_FILE}" .)
+          ls -lh release_assets/
+
+          echo "==> Generating release notes..."
+          cat > release_notes.md << EOF
+          ## 🎮 ${APP_NAME} — Release ${TAG}
+
+          **Package Name:** \`${PACKAGE_NAME}\`
+          **Platforms:** Android (\`.apk\`) & Windows PC (\`.exe\`) + Complete Archive (\`.rar\`)
+
+          ### ✨ Highlights
+          - Classic Tic Tac Toe logo inside the app and as launcher/desktop icon
+          - 2 Players (Local) & Smart AI modes (Easy & Unbeatable Hard)
+          - Live scoreboard, winning highlight animation, and built-in sound effects
+
+          ${CUSTOM_NOTE:+### 📝 Release Note
+          ${CUSTOM_NOTE}
+          }
+
+          ### 📦 Downloads
+          - **Android APK:** \`TicTacToe-v${VERSION}.apk\`
+          - **Windows PC EXE:** \`TicTacToe-v${VERSION}.exe\`
+          - **All-in-One RAR:** \`TicTacToe-v${VERSION}.rar\`
+
+          ### 👨‍💻 Developer Contact
+          - **Instagram:** [${DEV_INSTAGRAM}](https://instagram.com/__its_talha__)
+          - **Telegram Channel:** [${DEV_TELEGRAM}](${DEV_TELEGRAM})
+          EOF
+
+          RELEASE_TITLE="${APP_NAME} ${TAG} — Android APK, PC EXE & RAR"
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "==> Release ${TAG} already exists. Updating assets and notes..."
+            gh release edit "${TAG}" --title "${RELEASE_TITLE}" --notes-file release_notes.md
+            gh release upload "${TAG}" "${APK_FILE}" "${EXE_FILE}" "${RAR_FILE}" --clobber
+          else
+            echo "==> Creating new GitHub Release ${TAG}..."
+            gh release create "${TAG}" \
+              "${APK_FILE}" "${EXE_FILE}" "${RAR_FILE}" \
+              --title "${RELEASE_TITLE}" \
+              --notes-file release_notes.md \
+              --latest
+          fi
+
+          echo "==> Done! Published ${TAG} successfully."
